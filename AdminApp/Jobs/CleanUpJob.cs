@@ -1,27 +1,37 @@
-﻿using Quartz;
+using Quartz;
 using Shared.Data;
 
 namespace AdminApp.Jobs
 {
     public class CleanupJob(AppDbContext db, ILogger<CleanupJob> logger) : IJob
     {
-        public Task Execute(IJobExecutionContext context)
+        public async Task Execute(IJobExecutionContext context)
         {
             logger.LogInformation("Bereinigung von ungültigen Links gestartet: {Time}", DateTimeOffset.Now);
 
-            CleanUpLinks();
+            var removed = await CleanUpLinks();
 
-            logger.LogInformation("Bereinigung von ungültigen Links erfolgreich beendet.");
-            return Task.CompletedTask;
+            logger.LogInformation("Bereinigung von ungültigen Links erfolgreich beendet. {Count} Eintrag/Einträge entfernt.", removed);
         }
 
-        private void CleanUpLinks()
+        private async Task<int> CleanUpLinks()
         {
-            // Cleanup registration links, which are used or expired.
-            db.Links.RemoveRange(db.Links.Where(l => l.ValidUntil < DateTime.UtcNow || (l.IsSingleUse && l.IsUsed)));
+            var now = DateTime.UtcNow;
 
-            // Cleanup reset password links, which are used or expired.
-            db.PasswordResetLinks.RemoveRange(db.PasswordResetLinks.Where(l => l.ValidUntil < DateTime.UtcNow || l.IsUsed));
+            // Only invitations that were actually used are cleaned up: for a single-use
+            // link being used already makes it unusable, a multi-use link becomes
+            // unusable once it expires. An unused invitation is kept even after it
+            // expired, so it can still be renewed from the invitation list.
+            db.Links.RemoveRange(db.Links.Where(l =>
+                l.IsUsed && (l.IsSingleUse || l.ValidUntil < now)));
+
+            // Reset links have no renewal path, so used or expired ones can go.
+            db.PasswordResetLinks.RemoveRange(db.PasswordResetLinks.Where(l =>
+                l.IsUsed || l.ValidUntil < now));
+
+            // Without this the removals stay on the change tracker and are never
+            // written to the database.
+            return await db.SaveChangesAsync();
         }
     }
 }

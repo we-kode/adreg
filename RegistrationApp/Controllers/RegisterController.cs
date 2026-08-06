@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Shared.Data;
 using Shared.Models;
 using Shared.Services;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -273,14 +274,52 @@ public class RegisterController : Controller
         }
     }
 
+    // Letters that have an established ASCII spelling and would otherwise be
+    // dropped completely, because they carry no decomposable accent.
+    private static readonly Dictionary<char, string> AsciiSpellings = new()
+    {
+        ['ä'] = "ae", ['ö'] = "oe", ['ü'] = "ue", ['ß'] = "ss",
+        ['æ'] = "ae", ['œ'] = "oe", ['ø'] = "oe", ['å'] = "aa",
+        ['ł'] = "l", ['đ'] = "d", ['ð'] = "d", ['þ'] = "th",
+    };
+
     private static string MakeUsername(string firstname, string lastname)
     {
-        var raw = (firstname + "." + lastname).ToLowerInvariant();
+        // Transliterate first: "Steingräber" has to become "steingraeber",
+        // not "steingrber".
+        var raw = ToAscii((firstname + "." + lastname).ToLowerInvariant());
         // remove invalid chars except dot and alphanumerics
         var cleaned = Regex.Replace(raw, "[^a-z0-9\\.]", "");
         // collapse multiple dots
         cleaned = Regex.Replace(cleaned, "\\.+", ".");
         return cleaned.Trim('.');
+    }
+
+    // Maps a lowercase name onto plain ASCII. Umlauts and ß are spelled out,
+    // every other accented letter is reduced to its base letter so that no
+    // character silently disappears from the login name.
+    private static string ToAscii(string value)
+    {
+        var spelledOut = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (AsciiSpellings.TryGetValue(c, out var replacement))
+                spelledOut.Append(replacement);
+            else
+                spelledOut.Append(c);
+        }
+
+        // Decomposition splits e.g. "é" into "e" plus a combining accent;
+        // dropping the accent keeps the base letter instead of nothing.
+        var decomposed = spelledOut.ToString().Normalize(NormalizationForm.FormD);
+        var stripped = new StringBuilder(decomposed.Length);
+        foreach (var c in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+                stripped.Append(c);
+        }
+
+        return stripped.ToString().Normalize(NormalizationForm.FormC);
     }
 
     private string GenerateAvailableUsername(string baseUsername)

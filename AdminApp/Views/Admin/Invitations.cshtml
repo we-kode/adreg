@@ -27,7 +27,7 @@ else
                 <th>Einmal-Link</th>
                 <th>Ablaufdatum (lokale Zeit)</th>
                 <th>Status</th>
-                <th style="width:160px;">Aktionen</th>
+                <th style="width:230px;">Aktionen</th>
             </tr>
         </thead>
 
@@ -88,10 +88,18 @@ else
                         }
                     </td>
                     <td>
-                        <form method="post" asp-action="RevokeLink" class="m-0 revoke-link-form">
-                            <input type="hidden" name="id" value="@l.Id" />
-                            <button type="button" class="btn btn-danger btn-sm revoke-link-btn" data-email="@l.Email">Zurückziehen</button>
-                        </form>
+                        <div class="d-flex flex-wrap gap-1">
+                            @if (l.IsExpired)
+                            {
+                                // Opens the create form with recipient and groups prefilled, so the
+                                // invitation can be sent again with a fresh expiry date.
+                                <a asp-action="CreateLink" asp-route-renewFrom="@l.Id" class="btn btn-primary btn-sm">🔄 Erneuern</a>
+                            }
+                            <form method="post" asp-action="RevokeLink" class="m-0 revoke-link-form">
+                                <input type="hidden" name="id" value="@l.Id" />
+                                <button type="button" class="btn btn-danger btn-sm revoke-link-btn" data-email="@l.Email">Zurückziehen</button>
+                            </form>
+                        </div>
                     </td>
                 </tr>
             }

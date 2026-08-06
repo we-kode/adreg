@@ -2,30 +2,63 @@
 @{
     Layout = "_Layout";
     var groups = ViewBag.Groups as List<DirectoryItem> ?? new List<DirectoryItem>();
+
+    // Set when the form was opened via "Erneuern" on an expired invitation.
+    var renewFrom = ViewBag.RenewFrom as Guid?;
+    var email = ViewBag.Email as string ?? string.Empty;
+    var selectedGroups = ViewBag.SelectedGroups as HashSet<string> ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var singleUse = ViewBag.SingleUse as bool? ?? true;
+    var missingGroups = ViewBag.MissingGroups as List<string> ?? new List<string>();
 }
 
-<h2>Create Registration Link</h2>
+<h2>@(renewFrom.HasValue ? "Einladung erneuern" : "Create Registration Link")</h2>
+
+@if (renewFrom.HasValue)
+{
+    <div class="alert alert-info mt-3 mb-0">
+        Empfänger und Gruppen der abgelaufenen Einladung wurden übernommen. Bitte ein neues
+        Ablaufdatum setzen (leer = kein Ablauf) und bei Bedarf anpassen. Nach dem Verschicken
+        wird die alte Einladung entfernt.
+    </div>
+}
+
+@if (missingGroups.Any())
+{
+    <div class="alert alert-warning mt-3 mb-0">
+        Diese Gruppen der alten Einladung existieren im Verzeichnis nicht mehr und konnten nicht
+        vorausgewählt werden: <strong>@string.Join(", ", missingGroups)</strong>
+    </div>
+}
 
 <div class="card mt-3 shadow-sm">
     <div class="card-body">
 
         <form method="post" asp-action="CreateLink">
 
+            @if (renewFrom.HasValue)
+            {
+                <input type="hidden" name="renewFrom" value="@renewFrom" />
+            }
+
             <div class="mb-3">
                 <label>Valid Until (optional)</label>
-                <input type="datetime-local" name="validUntil" class="form-control" />
-                <small class="form-text text-muted">Leave empty for no expiration</small>
+                <input type="datetime-local" name="validUntil" id="validUntil" class="form-control" />
+                @* The picked value is local wall-clock time; the offset lets the server store it as UTC. *@
+                <input type="hidden" name="validUntilOffsetMinutes" id="validUntilOffsetMinutes" />
+                <small class="form-text text-muted">
+                    Leave empty for no expiration. Interpreted as your local time<span id="validUntilTz"></span>.
+                </small>
             </div>
 
             <div class="form-check mb-3">
                 <input type="hidden" name="singleUse" value="false" />
-                <input type="checkbox" name="singleUse" value="true" class="form-check-input" checked />
+                <input type="checkbox" name="singleUse" value="true" class="form-check-input" checked="@singleUse" />
                 <label class="form-check-label">Single Use</label>
             </div>
 
             <div class="mb-3">
                 <label>Email recipient</label>
-                <input type="email" name="email" class="form-control" placeholder="user@example.com" required />
+                <input type="email" name="email" class="form-control" placeholder="user@example.com" value="@email" required />
             </div>
 
             <div class="mb-3">
@@ -33,19 +66,51 @@
                 <select name="selectedGroups" class="form-select" multiple size="8">
                     @foreach (var g in groups)
                     {
-                        <option value="@g.Dn">@g.Name</option>
+                        <option value="@g.Dn" selected="@selectedGroups.Contains(g.Dn)">@g.Name</option>
                     }
                 </select>
                 <small class="form-text text-muted">Ctrl+Click to select multiple</small>
             </div>
 
             <button class="btn btn-primary">
-                Create &amp; Send Link
+                @(renewFrom.HasValue ? "Einladung erneuern & verschicken" : "Create & Send Link")
             </button>
 
-            <a asp-controller="Admin" asp-action="Index" class="btn btn-secondary ms-2">Cancel</a>
+            @if (renewFrom.HasValue)
+            {
+                <a asp-controller="Admin" asp-action="Invitations" class="btn btn-secondary ms-2">Cancel</a>
+            }
+            else
+            {
+                <a asp-controller="Admin" asp-action="Index" class="btn btn-secondary ms-2">Cancel</a>
+            }
 
         </form>
 
     </div>
 </div>
+
+@section Scripts {
+    <script>
+        // The server has no knowledge of the admin's timezone. The picker yields local
+        // wall-clock time, so the UTC offset for exactly that date is submitted alongside
+        // it — taken from the entered date itself, so summer/winter time is handled.
+        const validUntilInput = document.getElementById('validUntil');
+        const validUntilOffset = document.getElementById('validUntilOffsetMinutes');
+
+        function syncValidUntilOffset() {
+            const picked = new Date(validUntilInput.value);
+            validUntilOffset.value = isNaN(picked.getTime()) ? '' : picked.getTimezoneOffset();
+        }
+
+        validUntilInput.addEventListener('input', syncValidUntilOffset);
+        validUntilInput.addEventListener('change', syncValidUntilOffset);
+        syncValidUntilOffset();
+
+        // Name the timezone the input is read in, so the value cannot be misread.
+        try {
+            const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            if (zone) document.getElementById('validUntilTz').textContent = ` (${zone})`;
+        } catch (e) { /* hint is optional */ }
+    </script>
+}

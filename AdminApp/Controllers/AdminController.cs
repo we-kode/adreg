@@ -105,9 +105,14 @@ public class AdminController(
     }
 
     [HttpGet]
-    public async Task<IActionResult> CreateLink()
+    public async Task<IActionResult> CreateLink(Guid? renewFrom)
     {
-        ViewBag.Groups = await SafeGetGroups();
+        var groups = await SafeGetGroups();
+        ViewBag.Groups = groups;
+
+        if (renewFrom.HasValue)
+            await PrefillFromLink(renewFrom.Value, groups);
+
         return View();
     }
 
@@ -562,7 +567,7 @@ public class AdminController(
     }
 
     [HttpPost]
-    public async Task<IActionResult> CreateLink(DateTime? validUntil, string? singleUse, string email, List<string>? selectedGroups)
+    public async Task<IActionResult> CreateLink(DateTime? validUntil, int? validUntilOffsetMinutes, string? singleUse, string email, List<string>? selectedGroups, Guid? renewFrom)
     {
         try
         {
@@ -573,7 +578,7 @@ public class AdminController(
             var link = new RegistrationLink
             {
                 Id = Guid.NewGuid(),
-                ValidUntil = validUntil,
+                ValidUntil = ToUtc(validUntil, validUntilOffsetMinutes),
                 IsSingleUse = isSingleUse,
                 IsUsed = false,
                 GroupsJson = JsonSerializer.Serialize(selectedGroups ?? []),
@@ -587,17 +592,101 @@ public class AdminController(
             await mail.SendRegistrationLink(email, $"{baseUrl}/Register/{link.Id}");
             await mail.SendAdminRegistrationLinkCreated(email);
 
+            if (renewFrom.HasValue)
+            {
+                await DropSupersededLink(renewFrom.Value);
+                TempData["Success"] = $"Einladung an {link.Email} erneuert & Mail verschickt";
+                return RedirectToAction("Invitations");
+            }
+
             TempData["Success"] = "Link created & mail sent";
         }
         catch (Exception ex)
         {
             HandleError(ex, "Create registration link", "Failed to create or send link");
+
+            if (renewFrom.HasValue)
+                return RedirectToAction("CreateLink", new { renewFrom });
         }
 
         return RedirectToAction("Index");
     }
 
     // ---------- Helpers ----------
+
+    // The datetime-local picker submits the admin's local wall-clock time, while every
+    // expiry check compares against DateTime.UtcNow. The browser therefore sends its UTC
+    // offset for the picked date (so DST is accounted for) and the value is normalized
+    // here. Without a plausible offset the input is taken as UTC unchanged, which is how
+    // it behaved before — better a value that is off by the offset than none at all.
+    private static DateTime? ToUtc(DateTime? localValue, int? offsetMinutes)
+    {
+        if (!localValue.HasValue) return null;
+
+        var utc = offsetMinutes is >= -840 and <= 840
+            ? localValue.Value.AddMinutes(offsetMinutes.Value)
+            : localValue.Value;
+
+        return DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+    }
+
+    // Carries email, groups and the single-use flag of an existing (usually expired)
+    // invitation over into the create form. The admin only has to pick a new expiry
+    // date and can adjust everything else before sending.
+    private async Task PrefillFromLink(Guid sourceId, List<DirectoryItem> groups)
+    {
+        var source = await db.Links.AsNoTracking().FirstOrDefaultAsync(l => l.Id == sourceId);
+        if (source == null)
+        {
+            TempData["Error"] = "Die zu erneuernde Einladung wurde nicht gefunden (evtl. bereits bereinigt).";
+            return;
+        }
+
+        var selected = DeserializeGroups(source.GroupsJson);
+
+        ViewBag.RenewFrom = source.Id;
+        ViewBag.Email = source.Email;
+        ViewBag.SingleUse = source.IsSingleUse;
+        ViewBag.SelectedGroups = selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // A group that has meanwhile been renamed or deleted cannot be preselected —
+        // name it instead of silently dropping it from the new invitation.
+        if (groups.Count > 0)
+        {
+            var known = groups.Select(g => g.Dn).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var missing = selected.Where(dn => !known.Contains(dn)).Select(ExtractCn).ToList();
+            if (missing.Count > 0) ViewBag.MissingGroups = missing;
+        }
+    }
+
+    // Once the renewed invitation is out, the dead one is removed so the list does
+    // not show a stale entry next to the fresh one. A link that is still usable is
+    // kept — in that case the admin deliberately created an additional invitation.
+    private async Task DropSupersededLink(Guid id)
+    {
+        var old = await db.Links.FindAsync(id);
+        if (old == null) return;
+
+        var isExpired = old.ValidUntil.HasValue && old.ValidUntil.Value < DateTime.UtcNow;
+        var isConsumed = old.IsSingleUse && old.IsUsed;
+        if (!isExpired && !isConsumed) return;
+
+        db.Links.Remove(old);
+        await db.SaveChangesAsync();
+    }
+
+    private static List<string> DeserializeGroups(string? groupsJson)
+    {
+        if (string.IsNullOrWhiteSpace(groupsJson)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(groupsJson) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
 
     private async Task<List<DirectoryItem>> SafeGetGroups()
     {
