@@ -163,7 +163,12 @@ public class AdminController(
 
     [HttpGet] public IActionResult CreateGroup() => View();
 
-    [HttpGet] public IActionResult Manage() => View();
+    [HttpGet]
+    public IActionResult Manage(string? userDn)
+    {
+        ViewBag.UserDn = userDn;
+        return View();
+    }
 
     [HttpGet]
     public async Task<IActionResult> ManageMails()
@@ -574,6 +579,15 @@ public class AdminController(
             var formValues = Request.Form["singleUse"].ToArray();
             var isSingleUse = formValues.Any(v =>
                 bool.TryParse(v, out var parsed) ? parsed : v is "1" or "true" or "on");
+
+            var existing = await adService.FindUserByEmail(email);
+            if (existing != null)
+            {
+                TempData["ExistingEmail"] = email.Trim();
+                TempData["ExistingUserDn"] = existing.Dn;
+                TempData["ExistingUserName"] = existing.Name;
+                return RedirectToAction("CreateLink", new { renewFrom });
+            }
 
             var link = new RegistrationLink
             {

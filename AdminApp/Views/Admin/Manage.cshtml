@@ -601,5 +601,19 @@
                 }
             }
         }
+
+        // Opened via "Zum Nutzer": show the given user with their groups right away.
+        const initialUserDn = @Html.Raw(System.Text.Json.JsonSerializer.Serialize((string?)ViewBag.UserDn));
+        if (initialUserDn) {
+            (async () => {
+                viewSelect.value = 'users';
+                const result = await fetchJson(`/Admin/GetUserDetails?userDn=${encodeURIComponent(initialUserDn)}`);
+                if (result.error) {
+                    renderError(`Failed to load user: ${result.error}`);
+                    return;
+                }
+                await onSelectItem(result.data.dn, result.data.name, 'users');
+            })();
+        }
     </script>
 }

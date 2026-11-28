@@ -50,7 +50,7 @@ Active Directory is **prioritized**: if `AD__ServerType` is omitted or set to an
 | `AD__UsersObjectClasses` | Optional comma-separated object classes treated as users. Defaults to `user` (AD) or `inetOrgPerson` (LDAP). |
 | `AD__GroupsObjectClasses` | Optional comma-separated object classes treated as groups. Defaults to `group` (AD) or `groupOfNames` (LDAP). |
 | `AD__UsernameAttribute` | Optional override for the username attribute. Defaults to `sAMAccountName` (AD) or `uid` (LDAP). |
-| `AD__InvitationSenderEmail` | Optional. If set, written to the user's `mail` attribute instead of the user's own address. |
+| `AD__InvitationSenderEmail` | Deprecated and ignored. The user's own address is always written to the `mail` attribute. |
 | `AD__FallbackMinPasswordLength` | Optional. Fallback minimum password length if the domain controller does not provide it. Defaults to 8. |
 | `AD__FallbackRequirePasswordComplexity` | Optional. Fallback requirement for password complexity (uppercase, lowercase, digit, special character). Defaults to true. |
 | `AD__AllowInvalidCertificate` | If `true`, the LDAP server certificate is not validated. Use only for testing. |
@@ -90,6 +90,8 @@ AD__AllowInvalidCertificate=false
 - For Active Directory, setting `unicodePwd` typically requires LDAPS. Without LDAPS, the account is created but the password attempt is logged as a warning - set the password manually afterwards.
 - For OpenLDAP, the password is written to `userPassword`. Configure your password policy to hash on the fly, or pre-hash if your deployment requires it.
 - On Active Directory, group membership for a user is read via the `memberOf` back-link. On LDAP servers without the `memberof` overlay, membership is resolved by reading the group's `member` attribute - both directions work out of the box.
+- Before a registration link is created, the admin app searches `SearchBase` for a user whose `mail` (on Active Directory also `userPrincipalName`) equals the recipient address. If one exists, no link is created or sent; the admin sees a notice with a button that opens the user and their groups on the manage page. If the directory cannot be reached, link creation is aborted with an error.
+- New users always get their own address in the `mail` attribute. Accounts created by earlier versions with `AD__InvitationSenderEmail` set still carry the sender address and are therefore only found via `userPrincipalName`; correct their `mail` attribute manually if needed.
 - New `groupOfNames` entries on standard LDAP require at least one member; the bind DN is used as the seed when creating a group through the admin UI.
 - Errors raised by the directory backend are caught and surfaced in the Admin UI as alerts. The app does not crash on transient connectivity or schema problems. AJAX endpoints return HTTP 503 with a JSON `error` field that the UI displays inline.
 

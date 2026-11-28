@@ -36,7 +36,8 @@ public class ADSettings
     // Comma-separated object classes that identify group entries. Optional override of the per-server defaults.
     public string GroupsObjectClasses { get; set; } = string.Empty;
 
-    // Optional sender address written to the user's `mail` attribute. If empty, the user's own address is used.
+    // Deprecated and ignored: the user's own address is always written to the `mail` attribute.
+    // Kept so existing configurations still bind.
     public string InvitationSenderEmail { get; set; } = string.Empty;
 
     // If true, the LDAP server certificate is not validated. Use only for testing.
