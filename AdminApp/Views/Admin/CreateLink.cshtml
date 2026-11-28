@@ -9,6 +9,9 @@
     var selectedGroups = ViewBag.SelectedGroups as HashSet<string> ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     var singleUse = ViewBag.SingleUse as bool? ?? true;
     var missingGroups = ViewBag.MissingGroups as List<string> ?? new List<string>();
+
+    // Set when the submitted address already belongs to a directory user.
+    var existingUserDn = TempData["ExistingUserDn"] as string;
 }
 
 <h2>@(renewFrom.HasValue ? "Einladung erneuern" : "Create Registration Link")</h2>
@@ -19,6 +22,17 @@
         Empfänger und Gruppen der abgelaufenen Einladung wurden übernommen. Bitte ein neues
         Ablaufdatum setzen (leer = kein Ablauf) und bei Bedarf anpassen. Nach dem Verschicken
         wird die alte Einladung entfernt.
+    </div>
+}
+
+@if (existingUserDn != null)
+{
+    <div class="alert alert-warning mt-3 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div>
+            Die E-Mail-Adresse <strong>@TempData["ExistingEmail"]</strong> gehört bereits zum Nutzer
+            <strong>@TempData["ExistingUserName"]</strong> im Verzeichnis. Es wurde kein Link erstellt oder verschickt.
+        </div>
+        <a asp-controller="Admin" asp-action="Manage" asp-route-userDn="@existingUserDn" class="btn btn-outline-dark btn-sm">Zum Nutzer</a>
     </div>
 }
 

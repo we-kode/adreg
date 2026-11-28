@@ -60,6 +60,14 @@ public class ADService
     public Task<List<DirectoryItem>> GetUsers(string? search = null) =>
         Execute(conn => SearchUsers(conn, search), $"GetUsers(search={search})");
 
+    // Returns the first user below SearchBase whose mail address (on AD also userPrincipalName)
+    // equals the given address, or null if there is none.
+    public Task<DirectoryItem?> FindUserByEmail(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return Task.FromResult<DirectoryItem?>(null);
+        return Execute(conn => FindUserByEmailCore(conn, email.Trim()), $"FindUserByEmail({email})");
+    }
+
     public Task<List<DirectoryItem>> GetUsersInGroup(string groupDn)
     {
         if (string.IsNullOrWhiteSpace(groupDn)) return Task.FromResult(new List<DirectoryItem>());
@@ -232,6 +240,19 @@ public class ADService
         return SearchSorted(conn, usersBase, filter, _profile.UserSearchAttributes, MapUser);
     }
 
+    private DirectoryItem? FindUserByEmailCore(LdapConnection conn, string email)
+    {
+        var e = EscapeFilter(email);
+        var match = _profile.Type == DirectoryServerType.ActiveDirectory
+            ? $"(|({_profile.MailAttribute}={e})(userPrincipalName={e}))"
+            : $"({_profile.MailAttribute}={e})";
+        var filter = WrapClassFilter(match, _profile.UserObjectClasses);
+        var resp = (SearchResponse)conn.SendRequest(
+            new SearchRequest(ResolveContainerDn(string.Empty), filter, SearchScope.Subtree, _profile.UserSearchAttributes));
+        var entry = resp.Entries.Cast<SearchResultEntry>().FirstOrDefault();
+        return entry == null ? null : MapUser(entry);
+    }
+
     private List<DirectoryItem> UsersInGroup(LdapConnection conn, string groupDn)
     {
         // AD: query users by `memberOf` (back-link is reliable). Plain LDAP: read the group's `member` list.
@@ -365,17 +386,16 @@ public class ADService
 
         var displayName = $"{firstName} {lastName}";
         var userDn = $"CN={EscapeRdn(displayName)},{usersContainerDn}";
-        var mail = ResolveMailAttribute(email);
+        var mail = ResolveMailAttribute(email, username);
 
         conn.SendRequest(BuildAddUserRequest(userDn, displayName, firstName, lastName, username, mail));
         TrySetPasswordAndEnable(conn, userDn, password);
         AddUserToGroups(conn, userDn, groupsContainerDn, groups);
     }
 
-    private string ResolveMailAttribute(string username)
+    private string ResolveMailAttribute(string email, string username)
     {
-        if (!string.IsNullOrWhiteSpace(_settings.InvitationSenderEmail))
-            return _settings.InvitationSenderEmail;
+        if (!string.IsNullOrWhiteSpace(email)) return email.Trim();
         if (username.Contains('@')) return username;
         var domain = DomainFromSearchBase(_settings.SearchBase) ?? "local";
         return $"{username}@{domain}";
