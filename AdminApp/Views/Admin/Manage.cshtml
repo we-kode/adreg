@@ -12,17 +12,18 @@
     <div class="col-md-4">
         <div class="card shadow-sm mb-3">
             <div class="card-body">
-                <div class="mb-2">
-                    <label class="form-label">View</label>
-                    <select id="viewSelect" class="form-select">
-                        <option value="groups">Groups</option>
-                        <option value="users">Users</option>
-                    </select>
-                </div>
+                <ul class="nav nav-pills nav-fill mb-3" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link active" role="tab" aria-selected="true" data-view="groups">Groups</button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link" role="tab" aria-selected="false" data-view="users">Users</button>
+                    </li>
+                </ul>
 
                 <div class="mb-2">
-                    <label class="form-label">Filter</label>
-                    <input id="filterInput" class="form-control" placeholder="search by name" />
+                    <label for="filterInput" class="form-label">Filter</label>
+                    <input id="filterInput" class="form-control" placeholder="search by name" autocomplete="off" />
                 </div>
 
                 <div class="d-grid">
@@ -133,7 +134,8 @@
 @section Scripts {
     <script>
         const loadBtn = document.getElementById('loadBtn');
-        const viewSelect = document.getElementById('viewSelect');
+        const viewTabs = document.querySelectorAll('[data-view]');
+        let currentView = 'groups';
         const filterInput = document.getElementById('filterInput');
         const itemList = document.getElementById('itemList');
         const detailTitle = document.getElementById('detailTitle');
@@ -210,19 +212,41 @@
             detailsArea.innerHTML = `<div class="alert alert-danger">${escapeHtml(message)}</div>`;
         }
 
+        // Name with the directory mail address as a second, muted line.
+        function makeUserLabel(user) {
+            const label = document.createElement('span');
+            label.textContent = user.name;
+            if (user.mail) {
+                const mail = document.createElement('small');
+                mail.className = 'd-block text-body-secondary text-truncate';
+                mail.textContent = user.mail;
+                label.appendChild(mail);
+            }
+            return label;
+        }
+
+        function setDetailTitle(text, mail) {
+            detailTitle.textContent = text;
+            if (mail) {
+                const small = document.createElement('small');
+                small.className = 'text-body-secondary fw-normal ms-2';
+                small.textContent = mail;
+                detailTitle.appendChild(small);
+            }
+        }
+
         function makeUserRow(user, onRowClick, onRemoveClick) {
             const li = document.createElement('li');
             li.className = 'list-group-item d-flex justify-content-between align-items-center';
             li.dataset.dn = user.dn;
 
-            const label = document.createElement('span');
-            label.textContent = user.name;
+            const label = makeUserLabel(user);
             label.style.flex = '1 1 auto';
             label.style.overflow = 'hidden';
             label.style.textOverflow = 'ellipsis';
             if (onRowClick) {
                 label.style.cursor = 'pointer';
-                label.addEventListener('click', () => onRowClick(user.dn, user.name));
+                label.addEventListener('click', () => onRowClick(user.dn, user.name, user.mail));
             }
 
             li.appendChild(label);
@@ -247,7 +271,7 @@
             listTitle.textContent = type === 'groups' ? 'Groups' : 'Users';
             items.forEach(i => {
                 if (type === 'users') {
-                    itemList.appendChild(makeUserRow(i, (dn, name) => onSelectItem(dn, name, 'users')));
+                    itemList.appendChild(makeUserRow(i, (dn, name, mail) => onSelectItem(dn, name, 'users', mail)));
                     return;
                 }
 
@@ -317,7 +341,7 @@
             renderRelatedList(result.data, onClick, emptyMessage, isUsers);
         }
 
-        async function onSelectItem(dn, name, type) {
+        async function onSelectItem(dn, name, type, mail) {
             clearDetails();
             if (type === 'groups') {
                 selectedGroup = { dn, name };
@@ -334,8 +358,8 @@
                     true
                 );
             } else {
-                setSelectedUser({ dn, name });
-                detailTitle.textContent = 'Groups of ' + name;
+                setSelectedUser({ dn, name, mail });
+                setDetailTitle('Groups of ' + name, mail);
                 topAddBtn.textContent = '+ Gruppe hinzufügen';
                 topAddBtn.onclick = () => openAddModal('groups');
                 topAddBtn.classList.remove('d-none');
@@ -350,11 +374,11 @@
             }
         }
 
-        async function onSelectUserFromGroup(dn, name) {
+        async function onSelectUserFromGroup(dn, name, mail) {
             clearDetails();
             selectedGroup = null;
-            setSelectedUser({ dn, name });
-            detailTitle.textContent = name + ' — groups';
+            setSelectedUser({ dn, name, mail });
+            setDetailTitle(name + ' — groups', mail);
             topAddBtn.textContent = '+ Gruppe hinzufügen';
             topAddBtn.onclick = () => openAddModal('groups');
             topAddBtn.classList.remove('d-none');
@@ -369,7 +393,7 @@
         }
 
         async function openResetPasswordDialog(dn, name) {
-            setSelectedUser({ dn, name });
+            setSelectedUser({ ...selectedUser, dn, name });
             resetPasswordError.classList.add('d-none');
             resetPasswordError.textContent = '';
             resetPasswordUserName.textContent = name;
@@ -443,17 +467,12 @@
             }
         });
 
-        loadBtn.addEventListener('click', async () => {
-            const view = viewSelect.value;
+        // Results of an older request are dropped, so a slow answer cannot overwrite a newer one.
+        let listRequest = 0;
+
+        async function loadList() {
+            const isGroups = currentView === 'groups';
             const q = filterInput.value;
-            clearDetails();
-
-            const isGroups = view === 'groups';
-            detailTitle.textContent = isGroups ? 'Select a group' : 'Select a user';
-            detailsArea.innerHTML = isGroups
-                ? '<div class="text-muted">Choose a group to see members</div>'
-                : '<div class="text-muted">Choose a user to see groups</div>';
-
             const url = isGroups
                 ? `/Admin/GetGroups?q=${encodeURIComponent(q)}`
                 : `/Admin/GetUsers?q=${encodeURIComponent(q)}`;
@@ -461,13 +480,54 @@
                 ? 'Failed to load groups from directory'
                 : 'Failed to load users from directory';
 
+            const request = ++listRequest;
             const result = await fetchJson(url);
+            if (request !== listRequest) return;
             if (result.error) {
                 itemList.innerHTML = '';
                 renderError(`${errorPrefix}: ${result.error}`);
                 return;
             }
             renderList(result.data, isGroups ? 'groups' : 'users');
+        }
+
+        function showViewPrompt() {
+            clearDetails();
+            const isGroups = currentView === 'groups';
+            detailTitle.textContent = isGroups ? 'Select a group' : 'Select a user';
+            detailsArea.innerHTML = isGroups
+                ? '<div class="text-muted">Choose a group to see members</div>'
+                : '<div class="text-muted">Choose a user to see groups</div>';
+        }
+
+        function setView(view) {
+            currentView = view;
+            viewTabs.forEach(tab => {
+                const active = tab.dataset.view === view;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+        }
+
+        function debounce(fn, ms) {
+            let timer = 0;
+            return () => { clearTimeout(timer); timer = setTimeout(fn, ms); };
+        }
+
+        viewTabs.forEach(tab => tab.addEventListener('click', () => {
+            if (tab.dataset.view === currentView) return;
+            setView(tab.dataset.view);
+            showViewPrompt();
+            loadList();
+        }));
+
+        loadBtn.addEventListener('click', loadList);
+        filterInput.addEventListener('input', debounce(loadList, 300));
+        filterInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                loadList();
+            }
         });
 
         function removeUserFromSelectedGroup(userDn, userName) {
@@ -504,7 +564,7 @@
                 if (!res.ok) alert(data?.error || 'Fehler beim Entfernen');
                 else {
                     removeConfirmModal.hide();
-                    onSelectItem(selectedUser.dn, selectedUser.name, 'users');
+                    onSelectItem(selectedUser.dn, selectedUser.name, 'users', selectedUser.mail);
                 }
             };
             removeConfirmModal.show();
@@ -529,52 +589,59 @@
                 addToSearchLabel.textContent = 'Nutzer suchen';
             }
             addToModal.show();
+            searchAddCandidates();
         }
 
-        if (addToSearchBtn) {
-            addToSearchBtn.addEventListener('click', async () => {
-                const q = addToSearchInput.value;
-                addToError.classList.add('d-none');
-                addToResultList.innerHTML = '<li class="list-group-item text-muted">Lädt...</li>';
+        let addSearchRequest = 0;
 
-                const url = currentAddMode === 'groups'
-                    ? `/Admin/GetGroups?q=${encodeURIComponent(q)}`
-                    : `/Admin/GetUsers?q=${encodeURIComponent(q)}`;
+        async function searchAddCandidates() {
+            const q = addToSearchInput.value;
+            addToError.classList.add('d-none');
+            addToResultList.innerHTML = '<li class="list-group-item text-muted">Lädt...</li>';
 
-                const res = await fetchJson(url);
-                if (res.error) {
-                    addToError.textContent = res.error;
-                    addToError.classList.remove('d-none');
-                    addToResultList.innerHTML = '';
-                    return;
-                }
+            const url = currentAddMode === 'groups'
+                ? `/Admin/GetGroups?q=${encodeURIComponent(q)}`
+                : `/Admin/GetUsers?q=${encodeURIComponent(q)}`;
 
+            const request = ++addSearchRequest;
+            const res = await fetchJson(url);
+            if (request !== addSearchRequest) return;
+            if (res.error) {
+                addToError.textContent = res.error;
+                addToError.classList.remove('d-none');
                 addToResultList.innerHTML = '';
-                if (!res.data || res.data.length === 0) {
-                    addToResultList.innerHTML = '<li class="list-group-item text-muted">Keine Treffer gefunden</li>';
-                    return;
-                }
+                return;
+            }
 
-                res.data.forEach(i => {
-                    const li = document.createElement('li');
-                    li.className = 'list-group-item d-flex justify-content-between align-items-center';
-                    li.textContent = i.name;
-                    
-                    const btn = document.createElement('button');
-                    btn.className = 'btn btn-sm btn-primary ms-2';
-                    btn.textContent = 'Hinzufügen';
-                    btn.onclick = () => performAdd(i.dn);
-                    
-                    li.appendChild(btn);
-                    addToResultList.appendChild(li);
-                });
+            addToResultList.innerHTML = '';
+            if (!res.data || res.data.length === 0) {
+                addToResultList.innerHTML = '<li class="list-group-item text-muted">Keine Treffer gefunden</li>';
+                return;
+            }
+
+            res.data.forEach(i => {
+                const li = document.createElement('li');
+                li.className = 'list-group-item d-flex justify-content-between align-items-center';
+                const label = makeUserLabel(i);
+                label.className = 'text-truncate';
+                li.appendChild(label);
+                
+                const btn = document.createElement('button');
+                btn.className = 'btn btn-sm btn-primary ms-2';
+                btn.textContent = 'Hinzufügen';
+                btn.onclick = () => performAdd(i.dn);
+                
+                li.appendChild(btn);
+                addToResultList.appendChild(li);
             });
         }
 
+        addToSearchBtn.addEventListener('click', searchAddCandidates);
+        addToSearchInput.addEventListener('input', debounce(searchAddCandidates, 300));
         addToSearchInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                addToSearchBtn.click();
+                searchAddCandidates();
             }
         });
 
@@ -595,7 +662,7 @@
             } else {
                 addToModal.hide();
                 if (currentAddMode === 'groups') {
-                    onSelectItem(selectedUser.dn, selectedUser.name, 'users');
+                    onSelectItem(selectedUser.dn, selectedUser.name, 'users', selectedUser.mail);
                 } else {
                     onSelectItem(selectedGroup.dn, selectedGroup.name, 'groups');
                 }
@@ -605,15 +672,18 @@
         // Opened via "Zum Nutzer": show the given user with their groups right away.
         const initialUserDn = @Html.Raw(System.Text.Json.JsonSerializer.Serialize((string?)ViewBag.UserDn));
         if (initialUserDn) {
+            setView('users');
+            loadList();
             (async () => {
-                viewSelect.value = 'users';
                 const result = await fetchJson(`/Admin/GetUserDetails?userDn=${encodeURIComponent(initialUserDn)}`);
                 if (result.error) {
                     renderError(`Failed to load user: ${result.error}`);
                     return;
                 }
-                await onSelectItem(result.data.dn, result.data.name, 'users');
+                await onSelectItem(result.data.dn, result.data.name, 'users', result.data.mail);
             })();
+        } else {
+            loadList();
         }
     </script>
 }

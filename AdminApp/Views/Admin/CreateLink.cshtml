@@ -76,8 +76,8 @@
             </div>
 
             <div class="mb-3">
-                <label>Directory Groups</label>
-                <select name="selectedGroups" class="form-select" multiple size="8">
+                <label for="groupSelect">Directory Groups</label>
+                <select id="groupSelect" name="selectedGroups" class="form-select" multiple size="8">
                     @foreach (var g in groups)
                     {
                         <option value="@g.Dn" selected="@selectedGroups.Contains(g.Dn)">@g.Name</option>
@@ -126,5 +126,21 @@
             const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
             if (zone) document.getElementById('validUntilTz').textContent = ` (${zone})`;
         } catch (e) { /* hint is optional */ }
+
+        // Let the group list use the free space down to the bottom of the window,
+        // but never shrink it below its default height of eight rows.
+        const groupSelect = document.getElementById('groupSelect');
+
+        function fitGroupSelect() {
+            groupSelect.style.height = '';
+            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+            const natural = groupSelect.offsetHeight;
+            const pageBottom = document.body.getBoundingClientRect().bottom + window.scrollY;
+            const free = window.innerHeight - pageBottom - rem;
+            if (free > 0) groupSelect.style.height = `${(natural + free) / rem}rem`;
+        }
+
+        window.addEventListener('resize', fitGroupSelect);
+        fitGroupSelect();
     </script>
 }

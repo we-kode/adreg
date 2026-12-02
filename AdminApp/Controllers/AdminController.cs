@@ -39,6 +39,11 @@ public class AdminController(
         // For the per-row "approve with template" dropdown.
         var approvedTemplates = await mailTemplates.ListAsync(MailKeys.RegistrationApprovedUser);
         ViewBag.ApprovedTemplates = approvedTemplates;
+        ViewBag.MaxUsernameLength = adService.MaxUsernameLength;
+        ViewBag.UsernameIssues = list
+            .Select(p => (p.Id, Issue: adService.ValidateUsername(p.Username)))
+            .Where(x => x.Issue != null)
+            .ToDictionary(x => x.Id, x => x.Issue!);
         ViewBag.DefaultApprovedTemplateId = approvedTemplates
             .FirstOrDefault(t => t.IsDefault)?.Id
             ?? approvedTemplates.FirstOrDefault()?.Id;
@@ -47,21 +52,35 @@ public class AdminController(
     }
 
     [HttpPost]
-    public async Task<IActionResult> Approve(int id, int? templateId)
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Approve(int id, int? templateId, string? username)
     {
         var req = await db.PendingRegistrations.FindAsync(id);
         if (req == null) return RedirectToAction("Index");
 
         try
         {
+            username = string.IsNullOrWhiteSpace(username) ? req.Username : username.Trim();
+            var usernameIssue = await CheckUsernameForApproval(id, username);
+            if (usernameIssue != null)
+            {
+                TempData["Error"] = $"Benutzername \"{username}\": {usernameIssue}";
+                return RedirectToAction("Index");
+            }
+
+            if (username != req.Username)
+            {
+                req.Username = username;
+                await db.SaveChangesAsync();
+            }
+
             var password = DecodePassword(req.PasswordBase64);
             var groups = JsonSerializer.Deserialize<List<string>>(req.GroupsJson) ?? new List<string>();
             var email = req.Email;
             var firstName = req.FirstName;
             var lastName = req.LastName;
-            var username = req.Username;
 
-            await adService.CreateUser(req.FirstName, req.LastName, req.Username, password, groups, email);
+            await adService.CreateUser(firstName, lastName, username, password, groups, email);
 
             db.PendingRegistrations.Remove(req);
             await db.SaveChangesAsync();
@@ -84,6 +103,7 @@ public class AdminController(
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Reject(int id)
     {
         var req = await db.PendingRegistrations.FindAsync(id);
@@ -628,6 +648,22 @@ public class AdminController(
 
     // ---------- Helpers ----------
 
+    // Reports username problems the directory would otherwise reject with a cryptic
+    // LDAP error: invalid format, a clash with another pending request, an existing entry.
+    private async Task<string?> CheckUsernameForApproval(int id, string username)
+    {
+        var issue = adService.ValidateUsername(username);
+        if (issue != null) return issue;
+
+        var lower = username.ToLower();
+        if (await db.PendingRegistrations.AnyAsync(p => p.Id != id && p.Username.ToLower() == lower))
+            return "Wird bereits von einem anderen offenen Antrag verwendet. Bitte anpassen.";
+
+        return await adService.UsernameExists(username)
+            ? "Existiert bereits im Verzeichnis. Bitte anpassen."
+            : null;
+    }
+
     // The datetime-local picker submits the admin's local wall-clock time, while every
     // expiry check compares against DateTime.UtcNow. The browser therefore sends its UTC
     // offset for the picked date (so DST is accounted for) and the value is normalized
@@ -721,7 +757,7 @@ public class AdminController(
         try
         {
             var items = await fetch();
-            return Json(items.Select(i => new { dn = i.Dn, name = i.Name, description = i.Description }));
+            return Json(items.Select(i => new { dn = i.Dn, name = i.Name, description = i.Description, mail = i.Mail }));
         }
         catch (DirectoryServiceException ex)
         {
