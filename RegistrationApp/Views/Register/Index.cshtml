@@ -84,7 +84,7 @@
             const l = last.value.trim();
             if (!f || !l) { user.value = ''; return; }
             try {
-                const resp = await fetch(`/Register/CheckUsername?firstname=${encodeURIComponent(f)}&lastname=${encodeURIComponent(l)}`);
+                const resp = await fetch(`/Register/CheckUsername?linkId=@Model.Id&firstname=${encodeURIComponent(f)}&lastname=${encodeURIComponent(l)}`);
                 const jd = await resp.json();
                 user.value = jd.username || '';
             } catch (e) { console.warn(e); }

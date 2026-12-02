@@ -23,6 +23,8 @@ public class ADService
     private readonly ILogger<ADService> _logger;
     private readonly DirectoryProfile _profile;
 
+    private const string InvalidAdUsernameChars = "\"/\\[]:;|=,+*?<>@";
+
     public ADService(IOptions<ADSettings> options, ILogger<ADService> logger)
     {
         _settings = options.Value;
@@ -66,6 +68,30 @@ public class ADService
     {
         if (string.IsNullOrWhiteSpace(email)) return Task.FromResult<DirectoryItem?>(null);
         return Execute(conn => FindUserByEmailCore(conn, email.Trim()), $"FindUserByEmail({email})");
+    }
+
+    // Maximum length of a login name, or null when the directory imposes no limit.
+    public int? MaxUsernameLength => _profile.Type == DirectoryServerType.ActiveDirectory ? 20 : null;
+
+    // Checks whether the directory would accept the given login name. Returns a user-facing
+    // reason when it would not, or null when the name is valid.
+    public string? ValidateUsername(string? username)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return "Der Benutzername darf nicht leer sein.";
+        if (MaxUsernameLength is int max && username.Length > max)
+            return $"Der Benutzername darf höchstens {max} Zeichen lang sein (aktuell {username.Length}).";
+        if (_profile.Type != DirectoryServerType.ActiveDirectory) return null;
+        if (username.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || InvalidAdUsernameChars.Contains(c)))
+            return $"Der Benutzername enthält unzulässige Zeichen (Leerzeichen oder {InvalidAdUsernameChars}).";
+        if (username.EndsWith('.')) return "Der Benutzername darf nicht mit einem Punkt enden.";
+        return null;
+    }
+
+    // Returns true if any directory entry already uses the given login name.
+    public Task<bool> UsernameExists(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return Task.FromResult(false);
+        return Execute(conn => UsernameExistsCore(conn, username.Trim()), $"UsernameExists({username})");
     }
 
     public Task<List<DirectoryItem>> GetUsersInGroup(string groupDn)
@@ -253,6 +279,31 @@ public class ADService
         return entry == null ? null : MapUser(entry);
     }
 
+    // sAMAccountName and UPN are unique across the whole domain and are also used by groups
+    // and computers, so AD is searched from the domain root without an object class filter.
+    private bool UsernameExistsCore(LdapConnection conn, string username)
+    {
+        var u = EscapeFilter(username);
+        string baseDn, filter;
+        if (_profile.Type == DirectoryServerType.ActiveDirectory)
+        {
+            var domain = DomainFromSearchBase(_settings.SearchBase);
+            baseDn = ResolveDomainRoot(_settings.SearchBase) ?? ResolveContainerDn(string.Empty);
+            filter = domain == null
+                ? $"(sAMAccountName={u})"
+                : $"(|(sAMAccountName={u})(userPrincipalName={u}@{EscapeFilter(domain)}))";
+        }
+        else
+        {
+            baseDn = ResolveContainerDn(string.Empty);
+            filter = $"({_profile.UsernameAttribute}={u})";
+        }
+
+        var resp = (SearchResponse)conn.SendRequest(
+            new SearchRequest(baseDn, filter, SearchScope.Subtree, "distinguishedName"));
+        return resp.Entries.Count > 0;
+    }
+
     private List<DirectoryItem> UsersInGroup(LdapConnection conn, string groupDn)
     {
         // AD: query users by `memberOf` (back-link is reliable). Plain LDAP: read the group's `member` list.
@@ -288,7 +339,7 @@ public class ADService
         new(e.DistinguishedName, GetAttribute(e, "cn") ?? e.DistinguishedName, GetAttribute(e, "description"));
 
     private DirectoryItem MapUser(SearchResultEntry e) =>
-        new(e.DistinguishedName, FormatUserName(e));
+        new(e.DistinguishedName, FormatUserName(e), Mail: GetAttribute(e, _profile.MailAttribute));
 
     // UI format: "LastName, FirstName (Username)". Falls back gracefully if attributes are missing.
     private string FormatUserName(SearchResultEntry e)

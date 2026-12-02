@@ -92,6 +92,8 @@ AD__AllowInvalidCertificate=false
 - On Active Directory, group membership for a user is read via the `memberOf` back-link. On LDAP servers without the `memberof` overlay, membership is resolved by reading the group's `member` attribute - both directions work out of the box.
 - Before a registration link is created, the admin app searches `SearchBase` for a user whose `mail` (on Active Directory also `userPrincipalName`) equals the recipient address. If one exists, no link is created or sent; the admin sees a notice with a button that opens the user and their groups on the manage page. If the directory cannot be reached, link creation is aborted with an error.
 - New users always get their own address in the `mail` attribute. Accounts created by earlier versions with `AD__InvitationSenderEmail` set still carry the sender address and are therefore only found via `userPrincipalName`; correct their `mail` attribute manually if needed.
+- Usernames are generated as `firstname.lastname`. On Active Directory they are shortened to the 20-character `sAMAccountName` limit, including the counter suffix (`maximilian.mustermann` becomes `maximilian.musterman`, the next one `maximilian.musterma2`). A name is only proposed if neither a pending registration nor any directory entry uses it (AD: `sAMAccountName` or `userPrincipalName` below the domain root; LDAP: the username attribute below `SearchBase`). If the directory cannot be reached during registration, only pending registrations are checked.
+- Before approving, the admin can change the username in the pending list. Approval checks length, invalid characters (AD), clashes with other pending registrations and existing directory entries, and reports problems as a readable message instead of creating the account.
 - New `groupOfNames` entries on standard LDAP require at least one member; the bind DN is used as the seed when creating a group through the admin UI.
 - Errors raised by the directory backend are caught and surfaced in the Admin UI as alerts. The app does not crash on transient connectivity or schema problems. AJAX endpoints return HTTP 503 with a JSON `error` field that the UI displays inline.
 
@@ -127,4 +129,6 @@ Get-ADGroup -Filter * | Select-Object Name, DistinguishedName
 
 - Groups are listed by their common name (`cn`), sorted alphabetically.
 - Users are listed as `Lastname, Firstname (Username)`, sorted alphabetically. If first or last name is missing, the entry falls back to the display name, username, mail or `cn`.
+- The `mail` attribute is shown as a second line wherever directory users are listed on the manage page (user list, group members, add dialog, detail title).
+- The manage page switches between groups and users with tabs. Lists load immediately and the filter fields search while typing (300 ms delay); the buttons and Enter search right away.
 - Failures while reading from or writing to the directory are surfaced as alerts in the UI; they are not allowed to crash the app. Server-side error messages are bubbled up to the Admin view (TempData alerts and inline AJAX error banners) so the operator sees the underlying cause.

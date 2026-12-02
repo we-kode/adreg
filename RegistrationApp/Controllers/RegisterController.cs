@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Shared.Data;
 using Shared.Models;
 using Shared.Services;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -33,10 +35,7 @@ public class RegisterController : Controller
     public async Task<IActionResult> Index(Guid id)
     {
         var link = await _db.Links.FindAsync(id);
-
-        if (link == null) return Content("Invalid link");
-        if (link.ValidUntil < DateTime.UtcNow) return Content("Link expired");
-        if (link.IsSingleUse && link.IsUsed) return Content("Link already used");
+        if (IsUnusable(link, out var problem)) return Content(problem);
 
         await SetPolicyViewBag();
         return View(link);
@@ -46,7 +45,7 @@ public class RegisterController : Controller
     public async Task<IActionResult> Submit(Guid id, string firstname, string lastname, string password, string confirm)
     {
         var link = await _db.Links.FindAsync(id);
-        if (link == null) return Content("Invalid link");
+        if (IsUnusable(link, out var problem)) return Content(problem);
 
         // basic server side validation
         if (string.IsNullOrWhiteSpace(firstname) || string.IsNullOrWhiteSpace(lastname))
@@ -59,7 +58,7 @@ public class RegisterController : Controller
             return BadRequest("Passwords do not match");
 
         var baseUsername = MakeUsername(firstname, lastname);
-        var username = GenerateAvailableUsername(baseUsername);
+        var username = await GenerateAvailableUsername(baseUsername);
 
         var pwdCheck = await ValidatePasswordAsync(password, username, firstname, lastname);
         if (!pwdCheck.IsValid) return BadRequest(pwdCheck.Message);
@@ -176,6 +175,16 @@ public class RegisterController : Controller
             "password-change notice to admin");
     }
 
+    // True if the invitation is missing, expired or already used; problem then says which.
+    private static bool IsUnusable([NotNullWhen(false)] RegistrationLink? link, out string problem)
+    {
+        problem = link == null ? "Invalid link"
+            : link.ValidUntil < DateTime.UtcNow ? "Link expired"
+            : link.IsSingleUse && link.IsUsed ? "Link already used"
+            : string.Empty;
+        return problem.Length > 0;
+    }
+
     private static List<string> ExtractGroupNames(string groupsJson)
     {
         try
@@ -213,13 +222,16 @@ public class RegisterController : Controller
     public IActionResult ResetPasswordDone() => View();
 
     [HttpGet("CheckUsername")]
-    public IActionResult CheckUsername(string firstname, string lastname)
+    public async Task<IActionResult> CheckUsername(Guid linkId, string firstname, string lastname)
     {
+        // Only holders of a usable invitation may probe usernames: each call queries the directory.
+        if (IsUnusable(await _db.Links.FindAsync(linkId), out _)) return NotFound();
+
         if (string.IsNullOrWhiteSpace(firstname) || string.IsNullOrWhiteSpace(lastname))
             return Json(new { username = string.Empty });
 
         var baseUsername = MakeUsername(firstname.Trim(), lastname.Trim());
-        var suggestion = GenerateAvailableUsername(baseUsername);
+        var suggestion = await GenerateAvailableUsername(baseUsername);
         return Json(new { username = suggestion });
     }
 
@@ -322,24 +334,42 @@ public class RegisterController : Controller
         return stripped.ToString().Normalize(NormalizationForm.FormC);
     }
 
-    private string GenerateAvailableUsername(string baseUsername)
+    // Returns the first of "base", "base2", "base3", ... that is used neither by a pending
+    // registration nor in the directory, shortened to the directory's length limit.
+    private async Task<string> GenerateAvailableUsername(string baseUsername)
     {
-        var existing = _db.PendingRegistrations
-            .Where(p => p.Username.StartsWith(baseUsername))
-            .Select(p => p.Username)
-            .ToList();
-
-        if (!existing.Contains(baseUsername)) return baseUsername;
-
-        var max = 0;
-        foreach (var u in existing)
+        const int maxAttempts = 100;
+        var candidate = baseUsername;
+        for (var i = 1; i <= maxAttempts; i++)
         {
-            if (u == baseUsername) { if (max < 1) max = 1; continue; }
-            var suffix = u.Substring(baseUsername.Length);
-            if (int.TryParse(suffix, out var v)) if (v > max) max = v;
+            candidate = FitUsername(baseUsername, i == 1 ? string.Empty : i.ToString(), _adService.MaxUsernameLength);
+            if (!await IsUsernameTaken(candidate)) return candidate;
         }
+        return candidate;
+    }
 
-        return baseUsername + (max + 1);
+    private static string FitUsername(string baseUsername, string suffix, int? maxLength)
+    {
+        var room = (maxLength ?? int.MaxValue) - suffix.Length;
+        var head = baseUsername.Length > room ? baseUsername[..room].TrimEnd('.') : baseUsername;
+        return head + suffix;
+    }
+
+    // The directory check is best effort: if it is unreachable, the admin still sees a
+    // clear message on approval and can change the name there.
+    private async Task<bool> IsUsernameTaken(string username)
+    {
+        var lower = username.ToLower();
+        if (await _db.PendingRegistrations.AnyAsync(p => p.Username.ToLower() == lower)) return true;
+        try
+        {
+            return await _adService.UsernameExists(username);
+        }
+        catch (DirectoryServiceException ex)
+        {
+            _logger.LogWarning(ex, "Could not check username {Username} against the directory", username);
+            return false;
+        }
     }
 
     private async Task<(bool IsValid, string Message)> ValidatePasswordAsync(string pwd, string username, string firstname, string lastname)

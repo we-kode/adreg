@@ -4,6 +4,8 @@
 @{
     var approvedTemplates = (List<MailTemplate>)(ViewBag.ApprovedTemplates ?? new List<MailTemplate>());
     int? defaultTemplateId = ViewBag.DefaultApprovedTemplateId as int?;
+    int? maxUsernameLength = ViewBag.MaxUsernameLength as int?;
+    var usernameIssues = ViewBag.UsernameIssues as Dictionary<int, string> ?? new Dictionary<int, string>();
 }
 
 <h2 class="mb-4">Pending Registrations</h2>
@@ -43,7 +45,17 @@ else
                 <tr>
                     <td>@r.FirstName</td>
                     <td>@r.LastName</td>
-                    <td>@r.Username</td>
+                    <td>
+                        @* Submitted with the approve form, so the admin can fix the name before the account is created. *@
+                        <input name="username" form="approve-form-@r.Id" value="@r.Username" required
+                               maxlength="@maxUsernameLength" aria-label="Benutzername"
+                               class="form-control form-control-sm@(usernameIssues.ContainsKey(r.Id) ? " is-invalid" : "")"
+                               aria-describedby="username-issue-@r.Id" />
+                        @if (usernameIssues.TryGetValue(r.Id, out var issue))
+                        {
+                            <div id="username-issue-@r.Id" class="invalid-feedback d-block">⚠ @issue</div>
+                        }
+                    </td>
                     <td>@r.Email</td>
                     <td>
                         @if (r.GroupNames.Count == 0)
