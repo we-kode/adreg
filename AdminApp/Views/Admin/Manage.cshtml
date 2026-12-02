@@ -43,10 +43,10 @@
     <div class="col-md-8">
         <div class="card shadow-sm">
             <div class="card-body">
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <h5 id="detailTitle" class="mb-0">Details</h5>
-                    <div>
-                        <button id="topAddBtn" type="button" class="btn btn-outline-primary btn-sm d-none me-2">
+                <div class="d-flex justify-content-between align-items-start gap-3 mb-3 pb-2 border-bottom">
+                    <h5 id="detailTitle" class="mb-0 flex-grow-1 text-break">Details</h5>
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <button id="topAddBtn" type="button" class="btn btn-outline-primary btn-sm d-none">
                             + Hinzufügen
                         </button>
                         <button id="resetPasswordBtn" type="button" class="btn btn-warning btn-sm d-none">
@@ -229,7 +229,7 @@
             detailTitle.textContent = text;
             if (mail) {
                 const small = document.createElement('small');
-                small.className = 'text-body-secondary fw-normal ms-2';
+                small.className = 'd-block text-body-secondary fw-normal mt-1';
                 small.textContent = mail;
                 detailTitle.appendChild(small);
             }

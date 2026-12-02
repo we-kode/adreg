@@ -27,7 +27,7 @@ else
                 <th>Einmal-Link</th>
                 <th>Ablaufdatum (lokale Zeit)</th>
                 <th>Status</th>
-                <th style="width:230px;">Aktionen</th>
+                <th class="text-end" style="width:230px;">Aktionen</th>
             </tr>
         </thead>
 
@@ -88,7 +88,7 @@ else
                         }
                     </td>
                     <td>
-                        <div class="d-flex flex-wrap gap-1">
+                        <div class="d-flex flex-wrap justify-content-end gap-1">
                             @if (l.IsExpired)
                             {
                                 // Opens the create form with recipient and groups prefilled, so the

@@ -1,5 +1,7 @@
+@using Shared.Models
 @{
     Layout = "_Layout";
+    var groups = ViewBag.Groups as List<DirectoryItem> ?? new List<DirectoryItem>();
 }
 
 <h2>Create Directory Group</h2>
@@ -10,8 +12,9 @@
         <form method="post" asp-action="CreateGroup">
 
             <div class="mb-3">
-                <label>Group Name</label>
-                <input name="name" class="form-control" placeholder="CN for the group" required />
+                <label for="groupName">Group Name</label>
+                <input id="groupName" name="name" class="form-control" placeholder="CN for the group" autocomplete="off" required />
+                <div id="groupExistsHint" class="form-text text-danger d-none">A group with this name already exists.</div>
             </div>
 
             <div class="mb-3">
@@ -26,3 +29,49 @@
 
     </div>
 </div>
+
+<div class="card mt-3 shadow-sm">
+    <div class="card-body">
+        <h5 class="mb-3">Existing Groups <span id="groupCount" class="badge bg-secondary">@groups.Count</span></h5>
+        <ul id="groupList" class="list-group">
+            @foreach (var g in groups.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                <li class="list-group-item" data-name="@g.Name" title="@g.Description">
+                    @g.Name
+                    @if (!string.IsNullOrWhiteSpace(g.Description))
+                    {
+                        <small class="d-block text-body-secondary">@g.Description</small>
+                    }
+                </li>
+            }
+        </ul>
+        <div id="noGroupMatch" class="text-muted @(groups.Count == 0 ? "" : "d-none")">No matching groups.</div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        const groupName = document.getElementById('groupName');
+        const groupItems = Array.from(document.querySelectorAll('#groupList [data-name]'));
+
+        function filterGroups() {
+            const q = groupName.value.trim().toLowerCase();
+            let visible = 0, exact = false;
+            groupItems.forEach(li => {
+                const name = li.dataset.name.toLowerCase();
+                const match = name.includes(q);
+                const isExact = q !== '' && name === q;
+                li.classList.toggle('d-none', !match);
+                li.classList.toggle('list-group-item-danger', isExact);
+                if (match) visible++;
+                if (isExact) exact = true;
+            });
+            document.getElementById('groupCount').textContent = visible;
+            document.getElementById('noGroupMatch').classList.toggle('d-none', visible > 0);
+            document.getElementById('groupExistsHint').classList.toggle('d-none', !exact);
+        }
+
+        groupName.addEventListener('input', filterGroups);
+        filterGroups();
+    </script>
+}

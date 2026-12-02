@@ -181,7 +181,7 @@ public class AdminController(
         return RedirectToAction("Invitations");
     }
 
-    [HttpGet] public IActionResult CreateGroup() => View();
+    [HttpGet] public Task<IActionResult> CreateGroup() => CreateGroupView();
 
     [HttpGet]
     public IActionResult Manage(string? userDn)
@@ -417,7 +417,7 @@ public class AdminController(
         if (string.IsNullOrWhiteSpace(name))
         {
             TempData["Error"] = "Group name is required";
-            return View();
+            return await CreateGroupView();
         }
 
         try
@@ -426,7 +426,7 @@ public class AdminController(
             if (!created)
             {
                 TempData["Error"] = "Group already exists";
-                return View();
+                return await CreateGroupView();
             }
 
             TempData["Success"] = "Group created";
@@ -435,8 +435,14 @@ public class AdminController(
         catch (Exception ex)
         {
             HandleError(ex, $"Create group {name}", "Failed to create group");
-            return View();
+            return await CreateGroupView();
         }
+    }
+
+    private async Task<IActionResult> CreateGroupView()
+    {
+        ViewBag.Groups = await SafeGetGroups();
+        return View("CreateGroup");
     }
 
     [HttpGet]
